@@ -467,7 +467,7 @@ test("production同期には明示確認が必要", async (t) => {
   assert.equal(requests, 1);
 });
 
-test("全corpusを再embedding・upsertし、古いIDを削除して収束確認する", async (t) => {
+test("変更と追加だけをembeddingし、古いIDを削除して再実行でも再課金しない", async (t) => {
   const corpus = createCorpus();
   const { corpusFile, directory } = await writeCorpusFile(corpus);
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -476,9 +476,18 @@ test("全corpusを再embedding・upsertし、古いIDを削除して収束確認
   const mock = createSyncFetch(
     [...expectedIds.slice(0, -1), staleId],
     expectedIds,
+    {
+      existingChunks: [
+        {
+          ...corpus.chunks[0],
+          metadata: { ...corpus.chunks[0].metadata, title: "古いタイトル" },
+        },
+        ...corpus.chunks.slice(1, -1),
+      ],
+    },
   );
 
-  const result = await syncVectorize({
+  const options = {
     accountId: "account",
     apiToken: "token",
     indexName: PRODUCTION_INDEX_NAME,
@@ -488,15 +497,34 @@ test("全corpusを再embedding・upsertし、古いIDを削除して収束確認
     sleepImpl: async () => {},
     mutationPollIntervalMs: 0,
     logger: { log: () => {} },
-  });
+  };
+  const result = await syncVectorize(options);
 
-  assert.equal(result.upserted, 6);
+  assert.equal(result.upserted, 2);
   assert.equal(result.deleted, 1);
   assert.equal(result.mutationId, "delete-mutation");
   mock.assertConverged();
   assert.ok(mock.calls.some(({ url }) => url.endsWith("/upsert")));
   assert.ok(mock.calls.some(({ url }) => url.endsWith("/delete_by_ids")));
   assert.ok(mock.calls.some(({ url }) => url.endsWith("/info")));
+  const embeddingRequests = mock.calls.filter(({ url }) =>
+    url.endsWith("/ai/run/@cf/baai/bge-m3"),
+  );
+  assert.deepEqual(
+    embeddingRequests.map(({ init }) => JSON.parse(init.body).text),
+    [[corpus.chunks[0].text, corpus.chunks.at(-1).text]],
+  );
+  mock.calls.length = 0;
+  assert.equal((await syncVectorize(options)).noop, true);
+  assert.equal(
+    mock.calls.some(
+      ({ url }) =>
+        url.includes("/ai/run/") ||
+        url.endsWith("/upsert") ||
+        url.endsWith("/delete_by_ids"),
+    ),
+    false,
+  );
 });
 
 test("本文digestが一致するcorpusはmutationせず成功receiptを残す", async (t) => {

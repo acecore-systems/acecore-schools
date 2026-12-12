@@ -170,7 +170,6 @@ async function performVectorizeSync({
   });
   validateExistingVectorIds(currentIds, indexName);
   const expectedIds = new Set(corpus.chunks.map(({ id }) => id));
-  const chunksToUpsert = corpus.chunks;
   const idsToDelete = [...currentIds].filter((id) => !expectedIds.has(id));
   validateDeletePlan({
     currentIds,
@@ -179,10 +178,17 @@ async function performVectorizeSync({
     allowV1ToV2Migration,
   });
 
+  const changedChunks = await findDifferentChunks(
+    cloudflareClient,
+    indexName,
+    corpus.chunks.filter(({ id }) => currentIds.has(id)),
+  );
+  const changedIds = new Set(changedChunks.map(({ id }) => id));
+  const chunksToUpsert = corpus.chunks.filter(
+    ({ id }) => !currentIds.has(id) || changedIds.has(id),
+  );
   const contentMatches =
-    idsToDelete.length === 0 &&
-    currentIds.size === expectedIds.size &&
-    (await vectorsMatchCorpus(cloudflareClient, indexName, corpus.chunks));
+    chunksToUpsert.length === 0 && idsToDelete.length === 0;
 
   logger.log(
     JSON.stringify({
@@ -191,7 +197,7 @@ async function performVectorizeSync({
       corpusVersion: corpus.version,
       current: currentIds.size,
       expected: expectedIds.size,
-      upsert: contentMatches ? 0 : chunksToUpsert.length,
+      upsert: chunksToUpsert.length,
       delete: idsToDelete.length,
       noop: contentMatches,
     }),
@@ -832,7 +838,8 @@ async function waitForConvergence(
     const idsMatch =
       difference.missing.length === 0 && difference.unexpected.length === 0;
     const contentMatches =
-      idsMatch && (await vectorsMatchCorpus(client, indexName, chunks));
+      idsMatch &&
+      (await findDifferentChunks(client, indexName, chunks)).length === 0;
 
     if (idsMatch && contentMatches) {
       logger.log(
@@ -867,11 +874,11 @@ async function waitForConvergence(
   }
 }
 
-async function vectorsMatchCorpus(client, indexName, chunks) {
-  const expectedById = new Map(chunks.map((chunk) => [chunk.id, chunk]));
-  const actualById = new Map();
-
+async function findDifferentChunks(client, indexName, chunks) {
+  const different = [];
   for (const chunkBatch of batches(chunks, GET_BY_IDS_BATCH_SIZE)) {
+    const expectedIds = new Set(chunkBatch.map(({ id }) => id));
+    const actualById = new Map();
     const payload = await client.request(
       `/vectorize/v2/indexes/${encodeURIComponent(indexName)}/get_by_ids`,
       {
@@ -889,7 +896,7 @@ async function vectorsMatchCorpus(client, indexName, chunks) {
       if (
         typeof vector?.id !== "string" ||
         actualById.has(vector.id) ||
-        !expectedById.has(vector.id)
+        !expectedIds.has(vector.id)
       ) {
         throw new Error(
           `Vectorize index ${indexName} returned an unexpected vector from get_by_ids; refusing to mutate it.`,
@@ -897,16 +904,17 @@ async function vectorsMatchCorpus(client, indexName, chunks) {
       }
       actualById.set(vector.id, vector);
     }
+    for (const chunk of chunkBatch) {
+      const actual = actualById.get(chunk.id);
+      if (
+        actual?.namespace !== chunk.namespace ||
+        !metadataEquals(actual.metadata, chunk.metadata)
+      ) {
+        different.push(chunk);
+      }
+    }
   }
-
-  if (actualById.size !== expectedById.size) return false;
-  return [...expectedById].every(([id, expected]) => {
-    const actual = actualById.get(id);
-    return (
-      actual?.namespace === expected.namespace &&
-      metadataEquals(actual?.metadata, expected.metadata)
-    );
-  });
+  return different;
 }
 
 function metadataEquals(actual, expected) {
