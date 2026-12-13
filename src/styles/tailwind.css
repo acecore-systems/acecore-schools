@@ -1,3 +1,4 @@
+@import "./ace-ui.generated.css";
 /**
  * Acecore Schools UI foundation.
  *
@@ -25,8 +26,7 @@
   --color-error-ink: #20252b;
   --color-error-muted: #4b5565;
   --color-error-action: var(--ink-accent);
-  --font-sans:
-    "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  --font-sans: var(--ace-sans);
   --font-error:
     Inter, "Noto Sans JP", system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
