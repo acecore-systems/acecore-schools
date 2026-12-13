@@ -9,3 +9,4 @@ node_modules/
 .dev-server.*.log
 vendor/cast/
 **/ace-ui.generated.css
+**/ace-interactions.generated.js
