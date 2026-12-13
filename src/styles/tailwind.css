@@ -972,6 +972,15 @@
     gap: 20px;
   }
 
+  /* 画像の読込前もグリッドの最小幅を画面内に収める。 */
+  .facts-grid .activity-card,
+  .activity-card > *,
+  .activity-record-shell > *,
+  .activity-record-overview > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
   .facts-grid-single {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1068,6 +1077,7 @@
 
   .activity-record-media {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(360px, 1fr) auto;
     margin: 0;
     background: var(--color-canvas-blue);
