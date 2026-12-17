@@ -1,6 +1,11 @@
 ---
 import { acecoreContactUrl, lineUrl, schoolsContent } from "../data/schools";
 
+import {
+  representativePhone,
+  representativePhoneHref,
+} from "../data/representative-phone";
+
 const consultation = schoolsContent.consultation;
 const preparation = consultation.preparation;
 ---
@@ -95,6 +100,10 @@ const preparation = consultation.preparation;
           <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
         </a>
       </div>
+      <a class="text-link representative-phone" href={representativePhoneHref}>
+        <span>会社代表電話（国内）</span>
+        <span>{representativePhone}</span>
+      </a>
     </div>
     <div class="consultation-details">
       <ol class="consultation-steps">
@@ -124,6 +133,21 @@ const preparation = consultation.preparation;
     </div>
   </div>
 </section>
+
+<style>
+  .representative-phone {
+    flex-wrap: wrap;
+    max-width: 100%;
+    gap: 0 0.75rem;
+    margin-top: 0.75rem;
+  }
+
+  .representative-phone span:last-child {
+    white-space: nowrap;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+</style>
 
 <script>
   import {
