@@ -1,10 +1,20 @@
 # Vectorize検索運用
 
+種類: 手順書
+状態: 有効
+確認日: 未確認
+
+Acecore SchoolsのProduction検索の同期と確認手順をまとめます。
+
+## 目的
+
 Acecore Schools の公開ページを、日本語の自然文から探すための検索基盤です。予約、問い合わせ、
 会員情報は索引へ含めません。同一 origin の`POST /api/search`、公開検索 UI、安全な同期経路、
 匿名の運用メトリクスを提供します。
 
-## Current rollout state
+## 前提
+
+### Current rollout state
 
 | Environment | Vectorize index                                           | Search D1                           | Index state | Search |
 | ----------- | --------------------------------------------------------- | ----------------------------------- | ----------- | ------ |
@@ -12,39 +22,35 @@ Acecore Schools の公開ページを、日本語の自然文から探すため�
 | Production  | `acecore-schools-search-voyage-4-lite-1024-production-v1` | `acecore-schools-search-production` | 同期対象    | ON     |
 
 Pages PreviewはVectorizeを利用せず、静的ページと既存ナビゲーションを確認する環境です。
-旧OpenAI用1536次元indexは2026-07-31のProduction run `30599692065`でmain corpus 7件へ同期したrollback資産です。BGE-M3用indexの完了判定には使いません。
 Productionの`SEARCH_ENABLED=true`を維持します。
-
-2026-07-30に検索用D1へmigration `0001`〜`0003`を適用し、当時のcorpusを旧BGE-M3用の
-検索基盤へ収束させました。この実績は今回の新しいBGE-M3用1024次元indexへ引き継ぎません。
-同日、公開routeを持たない`acecore-schools-search-maintenance`をdeployし、cron `17 * * * *`を
-Cloudflare APIで確認しました。旧index `acecore-schools-search-production` は参照しませんが削除せず、今回の即時rollbackには直前のOpenAI用1536次元indexを使います。
 
 その後の本文追加でmain corpusが7件になったため、`.github/workflows/sync-vectorize.yml`は
 Productionをmain push直後と6時間ごとに公開buildへ再収束させ、手動再実行にも対応します。
 各成功runは同期対象corpusと構造化sync logをGitHub Actions artifactとして保存します。
 
-## Data flow
+### Bindings
 
-1. `npm run build` が Astro の公開 HTML を `dist/` に生成します。
-2. `scripts/build-search-corpus.mjs` が `<main>` の公開本文だけを抽出し、
-   `.vectorize/corpus.json` を生成します。
-3. `scripts/write-build-meta.mjs`がGitHub連携Pagesから渡されるcommitとcorpus identityを
-   `/.well-known/acecore-schools-build.json`へ出力します。
-4. 本番の `scripts/sync-vectorize.mjs` はAtlasで文書を埋め込み、1,024次元のベクトルを `ja` namespaceへupsertします。
-5. 本番の `/api/search` は `VOYAGE_EMBEDDER` を呼んで同じモデルで質問を埋め込み、Vectorizeのcosine類似検索結果を最大5ページへ正規化します。
-6. D1 がクライアント10回/分、全体20回/分を1 SQL statementで同時判定し、片方が上限なら
-   client・globalのどちらも増やしません。
-7. レート制限を通過した検索だけをD1へUTC時別に集計し、成功数、エラー、0件、結果数、
-   latencyを約90日保持します。
+`wrangler.jsonc` は公開可能な Cloudflare Pages 設定の source of truth です。Vectorize bindingは
+Productionだけに置き、top-levelとPreviewには置きません。D1とvarsはenvironment間で暗黙継承
+されないため、必要な環境へ明示しています。`SEARCH_RATE_LIMIT_SECRET`はrepositoryへ値を置かず、Production Pagesの暗号化secret bindingとして設定します。検索embeddingにOpenAI keyは使用しません。
 
-Corpus 生成は404、`noindex`、ナビゲーション、フォーム、フッター、装飾文を除外します。
-必須6 route、最低6 source、最低6 vector、`ja` のみという検証を通らない場合は build と同期を
-停止します。IDはlocale、URL、chunk slotから安定生成し、本文変更はcorpus versionで検出します。
-同期時は既存IDも含むreview済みcorpus全件を再embedding・upsertするため、metadataやvaluesの
-意図しないdriftも上書きします。
+| Binding                       | Purpose                                        |
+| ----------------------------- | ---------------------------------------------- |
+| `AI`                          | 旧BGE-M3構成用のWorkers AI binding             |
+| `VOYAGE_EMBEDDER`             | 本番の `VoyageEmbedding` Service Binding       |
+| `SEARCH_EMBEDDING_MODEL`      | Fixed embedding model identity                 |
+| `SEARCH_EMBEDDING_DIMENSIONS` | Fixed Vectorize-compatible dimensions          |
+| `SEARCH_INDEX`                | Production-only Vectorize index                |
+| `SEARCH_RATE_LIMIT_DB`        | Rate limits and hourly search metrics          |
+| `SEARCH_RATE_LIMIT_SECRET`    | Encrypted HMAC key for pseudonymous client key |
+| `SEARCH_ENABLED`              | Fail-closed runtime kill switch                |
+| `SEARCH_MIN_SCORE`            | Minimum cosine similarity score                |
 
-## Search API
+top-levelとPreviewは`SEARCH_ENABLED=false`で、`SEARCH_INDEX`を持ちません。検索UIはhealthの
+kill switchに従って表示されず、`POST /api/search`もembeddingやVectorize queryの前に503で
+fail closedします。ローカルやPR PreviewからProduction indexへ直接接続しません。
+
+### Search API
 
 ブラウザから同一 origin の JSON POST として呼び出します。質問は2〜160文字、request bodyは
 2 KiB以下、localeは`ja`だけを受け付けます。
@@ -68,56 +74,37 @@ const payload = await response.json();
 検索UIは`GET /api/health`の`searchEnabled`が`true`のときだけ導線とフォームを表示します。
 有効化前やrollback後は静的ページと既存ナビゲーションをそのまま利用できます。
 
-## Bindings
+### Cost guardrails
 
-`wrangler.jsonc` は公開可能な Cloudflare Pages 設定の source of truth です。Vectorize bindingは
-Productionだけに置き、top-levelとPreviewには置きません。D1とvarsはenvironment間で暗黙継承
-されないため、必要な環境へ明示しています。`SEARCH_RATE_LIMIT_SECRET`はrepositoryへ値を置かず、Production Pagesの暗号化secret bindingとして設定します。検索embeddingにOpenAI keyは使用しません。
+client/global判定は1 statementで、許可時だけ2行をinsert/updateします。global上限後に新しいIPを
+送ってもclient行を追加しないため、D1 rows writtenは検索上限とcleanup対象行で抑えられます。
+一方、公開endpointへのHTTP requestと上限判定のD1 query自体は20回/分の外側なので、Pages
+Functions requests、D1 rows read、WAFイベントも監視します。急増、D1 error、想定外の費用を
+検知した場合は`SEARCH_ENABLED=false`へrollbackします。
 
-| Binding                       | Purpose                                        |
-| ----------------------------- | ---------------------------------------------- |
-| `AI`                          | 旧BGE-M3構成用のWorkers AI binding             |
-| `VOYAGE_EMBEDDER`             | 本番の `VoyageEmbedding` Service Binding       |
-| `SEARCH_EMBEDDING_MODEL`      | Fixed embedding model identity                 |
-| `SEARCH_EMBEDDING_DIMENSIONS` | Fixed Vectorize-compatible dimensions          |
-| `SEARCH_INDEX`                | Production-only Vectorize index                |
-| `SEARCH_RATE_LIMIT_DB`        | Rate limits and hourly search metrics          |
-| `SEARCH_RATE_LIMIT_SECRET`    | Encrypted HMAC key for pseudonymous client key |
-| `SEARCH_ENABLED`              | Fail-closed runtime kill switch                |
-| `SEARCH_MIN_SCORE`            | Minimum cosine similarity score                |
+## 手順
 
-top-levelとPreviewは`SEARCH_ENABLED=false`で、`SEARCH_INDEX`を持ちません。検索UIはhealthの
-kill switchに従って表示されず、`POST /api/search`もembeddingやVectorize queryの前に503で
-fail closedします。ローカルやPR PreviewからProduction indexへ直接接続しません。
+### Data flow
 
-## Build and validation
+1. `npm run build` が Astro の公開 HTML を `dist/` に生成します。
+2. `scripts/build-search-corpus.mjs` が `<main>` の公開本文だけを抽出し、
+   `.vectorize/corpus.json` を生成します。
+3. `scripts/write-build-meta.mjs`がGitHub連携Pagesから渡されるcommitとcorpus identityを
+   `/.well-known/acecore-schools-build.json`へ出力します。
+4. 本番の `scripts/sync-vectorize.mjs` はAtlasで文書を埋め込み、1,024次元のベクトルを `ja` namespaceへupsertします。
+5. 本番の `/api/search` は `VOYAGE_EMBEDDER` を呼んで同じモデルで質問を埋め込み、Vectorizeのcosine類似検索結果を最大5ページへ正規化します。
+6. D1 がクライアント10回/分、全体20回/分を1 SQL statementで同時判定し、片方が上限なら
+   client・globalのどちらも増やしません。
+7. レート制限を通過した検索だけをD1へUTC時別に集計し、成功数、エラー、0件、結果数、
+   latencyを約90日保持します。
 
-Node.js 24.22.1 以上で実行します。
+Corpus 生成は404、`noindex`、ナビゲーション、フォーム、フッター、装飾文を除外します。
+必須6 route、最低6 source、最低6 vector、`ja` のみという検証を通らない場合は build と同期を
+停止します。IDはlocale、URL、chunk slotから安定生成し、本文変更はcorpus versionで検出します。
+同期時は既存IDも含むreview済みcorpus全件を再embedding・upsertするため、metadataやvaluesの
+意図しないdriftも上書きします。
 
-```bash
-npm ci
-npm run format:check
-npm run test:search
-npm run types:cloudflare:check
-npm run check:pages-config
-npm run check:maintenance-config
-npm run typecheck:functions
-npm run build
-npm run sync:vectorize:dry-run
-```
-
-`npm run build`は`.vectorize/corpus.json`に加えて
-`dist/.well-known/acecore-schools-build.json`を生成します。Cloudflare Pagesでは
-`CF_PAGES_COMMIT_SHA`、GitHub Actionsでは明示した`COMMIT_SHA`を使い、ローカルでは現在の
-Git HEADを使います。
-
-`wrangler.jsonc` の binding を変更した場合は、生成型も更新して commit します。
-
-```bash
-npm run types:cloudflare
-```
-
-## D1 migration
+### D1 migration
 
 `migrations/search/` は検索回数制御と匿名の時間集計専用です。PreviewとProductionは
 `acecore-schools-search-production` を共有し、Previewの検索は無効のまま維持します。2026-07-30に
@@ -132,16 +119,9 @@ npx wrangler d1 migrations apply SEARCH_RATE_LIMIT_DB --remote --env production
 Wranglerは適用前に対象migrationの確認を求め、適用時にbackupを取得します。対象database名と
 environmentを確認してから承認してください。
 
-## Environment sync
+### Environment sync
 
 同期には、対象CloudflareアカウントのWorkers AI ReadとVectorize Read／Writeだけに限定したAPI tokenを使います。値はログ、引数、repositoryへ残さないでください。
-
-```powershell
-$env:CLOUDFLARE_ACCOUNT_ID = "<account-id>"
-$env:CLOUDFLARE_API_TOKEN = "<scoped-token>"
-$env:VECTORIZE_INDEX_NAME = "acecore-schools-search-bge-m3-1024-production-v1"
-npm run sync:vectorize
-```
 
 GitHub Actionsでは次のEnvironmentをmain限定で作成し、同名のsecretへProduction tokenを保存します。
 
@@ -184,7 +164,7 @@ Production migrationも公開marker、GitHub Environment、corpus SHA-256、corp
 GitHubのrun情報、対象index、corpus version、no-op、mutation ID、件数をsync logと一緒にartifactへ
 保存します。失敗時も`if: always()`で取得できる範囲の証跡をアップロードします。
 
-### Voyage 4 Liteの継続同期
+#### Voyage 4 Liteの継続同期
 
 本番の検索クエリとVoyage索引への文書同期は、`config/ai-models.generated.json` の `search.embedding` を参照します。現在の索引はVoyage 4 Lite・1,024次元です。配布設定のモデルや提供元が互換条件を満たさない場合は、検索とVoyage文書同期を埋め込みの送信前に停止します。モデルを切り替える場合は先に新しいモデルで文書を埋め込んだ索引を準備し、共有Workerと各利用先の参照先を合わせて切り替えます。既存corpusのID・versionと明示指定のBGE同期は従来の契約に従います。
 
@@ -210,7 +190,7 @@ GitHub Environmentのキーによる疎通だけを検証する場合は、main�
 corpusのbuildや索引同期を実行しません。`SCHOOLS_VOYAGE_SYNC_ENABLED=true` とEnvironmentの
 `VOYAGE_API_KEY` が必要で、いずれかが未設定の場合は失敗します。
 
-### Voyage 4 Lite qualification
+#### Voyage 4 Lite qualification
 
 The explicit target `acecore-schools-search-voyage-4-lite-1024-production-v1` prepares a separate index for the currently deployed public corpus. The sync sends document text to the Atlas Embedding API using `voyage-4-lite` and `input_type=document`. Use the build marker and corpus artifact from the production workflow for the current deployment.
 
@@ -234,7 +214,36 @@ node scripts/sync-vectorize.mjs \
 
 Once the ID set and metadata have converged, embed representative Japanese queries with `input_type=query` and check the new index in the `ja` namespace. Compare returned URLs and relevance with the existing search before deploying a change to the Pages query provider and index binding.
 
-## Production gate
+## 検証
+
+### Build and validation
+
+Node.js 24.22.1 以上で実行します。
+
+```bash
+npm ci
+npm run format:check
+npm run test:search
+npm run types:cloudflare:check
+npm run check:pages-config
+npm run check:maintenance-config
+npm run typecheck:functions
+npm run build
+npm run sync:vectorize:dry-run
+```
+
+`npm run build`は`.vectorize/corpus.json`に加えて
+`dist/.well-known/acecore-schools-build.json`を生成します。Cloudflare Pagesでは
+`CF_PAGES_COMMIT_SHA`、GitHub Actionsでは明示した`COMMIT_SHA`を使い、ローカルでは現在の
+Git HEADを使います。
+
+`wrangler.jsonc` の binding を変更した場合は、生成型も更新して commit します。
+
+```bash
+npm run types:cloudflare
+```
+
+### Production gate
 
 Production 同期は通常の同期コマンドでは実行できません。Production indexが
 1024 dimensions / cosineであること、Production D1 migration、corpus件数を再確認し、
@@ -268,12 +277,7 @@ merge順を固定し、後からmergeする側の公開corpusへProductionを再
 8. `Sync Schools Vectorize index`のProduction runが成功し、artifact内のcorpusとsync log、
    公開build marker、Vectorizeのvector countが一致する。
 
-障害時はまずCloudflare Pagesで直前の`SEARCH_ENABLED=false`の成功済みProduction deploymentへ
-rollbackし、`/api/health`、UI非表示、`POST /api/search`の503を確認します。続けて
-`SEARCH_ENABLED=false`へ戻すGit PRをmergeし、Gitと実環境を再一致させます。indexやD1を
-削除する必要はありません。
-
-## Monitoring
+### Monitoring
 
 各検索は`semantic_search_completed`を1件だけ構造化logへ出します。含むのはrequest ID、locale、
 有限のoutcome/stage、HTTP status、結果数、0件判定、latencyだけです。質問、IP、client ID、
@@ -324,23 +328,16 @@ Pages dashboardではrequest、invocation status、CPU time、durationを最大3
 HTTP 5xx、`provider_error`／`internal_error`、0件率、平均・最大latency、Workers AI input tokens、
 Vectorize queried dimensions、D1 rows writtenを一緒に確認します。
 
-## Cost guardrails
+## 切り戻し
 
-`@cf/baai/bge-m3`は100万input tokenあたり$0.012です。1024次元のdense vectorをそのままVectorizeへ保存します。VectorizeはFreeで月3,000万
-queried dimensions／500万stored dimensions、Paidで最初の5,000万／1,000万が含まれます。
-保存量7件なら`7 vectors × 1,024 dimensions = 7,168 stored dimensions`です。
+障害時はまずCloudflare Pagesで直前の`SEARCH_ENABLED=false`の成功済みProduction deploymentへ
+rollbackし、`/api/health`、UI非表示、`POST /api/search`の503を確認します。続けて
+`SEARCH_ENABLED=false`へ戻すGit PRをmergeし、Gitと実環境を再一致させます。indexやD1を
+削除する必要はありません。
 
-全体上限20検索/分が30日間続く仮定では、最大864,000 query、約1,327.1 million queried
-dimensionsです。BGE-M3 embedding費用は`月間input token ÷ 1,000,000 × $0.012`で計算します。いずれも上限からの試算であり実績では
-ありません。
+## 参照
 
-client/global判定は1 statementで、許可時だけ2行をinsert/updateします。global上限後に新しいIPを
-送ってもclient行を追加しないため、D1 rows writtenは検索上限とcleanup対象行で抑えられます。
-一方、公開endpointへのHTTP requestと上限判定のD1 query自体は20回/分の外側なので、Pages
-Functions requests、D1 rows read、WAFイベントも監視します。急増、D1 error、想定外の費用を
-検知した場合は`SEARCH_ENABLED=false`へrollbackします。
-
-## References
+### References
 
 - [Vectorize introduction](https://developers.cloudflare.com/vectorize/get-started/intro/)
 - [Vectorize limits](https://developers.cloudflare.com/vectorize/platform/limits/)
@@ -353,3 +350,5 @@ Functions requests、D1 rows read、WAFイベントも監視します。急増�
 - [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 - [Vectorize pricing](https://developers.cloudflare.com/vectorize/platform/pricing/)
 - [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/)
+
+- [旧Vectorize索引の移行記録](../archive/02_旧Vectorize索引の移行記録.md)
