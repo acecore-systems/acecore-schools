@@ -163,7 +163,7 @@ const supportImage = castScene("support-call");
 const outcomesByArea = new Map(
   content.outcomes.items.map((item) => [item.areaId, item]),
 );
-const acecoreLogo = "/logo.svg";
+const acecoreLogo = "/brand/acecore-horizontal.svg";
 const currentYear = new Date().getFullYear();
 const searchHref = page === "home" ? "#site-search" : "/#site-search";
 
@@ -397,8 +397,7 @@ const homeOverview = [
           href={acecoreOrigin}
           aria-label="Acecore 公式サイト"
         >
-          <img src={acecoreLogo} alt="Acecore ロゴ" width="32" height="32" />
-          <BrandWord word="Acecore" kind="corporate" />
+          <img src={acecoreLogo} alt="Acecore" width="130" height="24" />
         </a>
         <a class="brand-school" href="/">
           <BrandWord word="Schools" kind="service" />
@@ -853,13 +852,12 @@ const homeOverview = [
               <div class="acecore-bridge-brand">
                 <img
                   src={acecoreLogo}
-                  alt="Acecore ロゴ"
-                  width="40"
-                  height="40"
+                  alt="Acecore"
+                  width="130"
+                  height="24"
                   loading="lazy"
                 />
                 <span>
-                  <BrandWord word="Acecore" kind="corporate" />{" "}
                   <BrandWord word="Schools" kind="service" />
                 </span>
               </div>
@@ -1050,12 +1048,11 @@ const homeOverview = [
             <a href={acecoreOrigin} aria-label="Acecore 公式サイト">
               <img
                 src={acecoreLogo}
-                alt="Acecore ロゴ"
-                width="36"
-                height="36"
+                alt="Acecore"
+                width="130"
+                height="24"
                 loading="lazy"
               />
-              <BrandWord word="Acecore" kind="corporate" />
             </a>
             <a class="brand-school" href="/">
               <BrandWord word="Schools" kind="service" />
