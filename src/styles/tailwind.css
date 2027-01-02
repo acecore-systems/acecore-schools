@@ -224,8 +224,8 @@
   }
 
   .brand-parent img {
-    width: 28px;
-    height: 28px;
+    width: 130px;
+    height: auto;
   }
 
   .brand-school {
@@ -1275,8 +1275,8 @@
   }
 
   .acecore-bridge-brand img {
-    width: 36px;
-    height: 36px;
+    width: min(5.8em, 43vw);
+    height: auto;
   }
 
   .acecore-bridge-brand i {
@@ -1729,8 +1729,8 @@
   }
 
   .footer-brand-lockup img {
-    width: 36px;
-    height: 36px;
+    width: min(5.8em, 43vw);
+    height: auto;
     object-fit: contain;
   }
 
@@ -2113,8 +2113,8 @@
     }
 
     .brand-parent img {
-      width: 25px;
-      height: 25px;
+      width: min(105px, 32vw);
+      height: auto;
     }
 
     .brand-school {
